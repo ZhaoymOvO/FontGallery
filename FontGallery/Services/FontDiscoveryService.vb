@@ -20,6 +20,7 @@ Namespace Services
 
         Private Const LanguageCoverageThreshold As Double = 0.8R
 
+        Private Shared ReadOnly EnglishUsCulture As CultureInfo = CultureInfo.GetCultureInfo("en-US")
         Private Shared ReadOnly BasicLatinSample As Integer() = CreateCodePointRange(&H41, &H5A).Concat(CreateCodePointRange(&H61, &H7A)).ToArray()
         Private Shared ReadOnly TraditionalChineseSample As Integer() = ToCodePoints("體國學書說對這為發會開關點網語繁")
         Private Shared ReadOnly SimplifiedChineseSample As Integer() = ToCodePoints("体国学书说对这为发会开关点网语简")
@@ -125,7 +126,9 @@ Namespace Services
             Dim familyName = GetPreferredLocalizedString(glyph.FamilyNames, familyFallback)
             entry.FamilyName = familyName
             entry.SubfamilyName = If(entry.IsVariable, "Variable", faceName)
-            entry.GdiFamilyName = GetPreferredLocalizedString(glyph.Win32FamilyNames, familyName)
+            Dim gdiCandidates = CollectGdiFamilyNameCandidates(glyph.Win32FamilyNames, glyph.FamilyNames, familyName, familyFallback)
+            entry.GdiFamilyNameCandidates.AddRange(gdiCandidates)
+            entry.GdiFamilyName = If(gdiCandidates.Count > 0, gdiCandidates(0), familyName)
 
             Dim isItalic = (glyph.Style = Win.FontStyles.Italic)
             Dim isOblique = (glyph.Style = Win.FontStyles.Oblique)
@@ -324,6 +327,49 @@ Namespace Services
             End If
             Return If(otInfo.IsCff, "otf", "ttf")
         End Function
+
+        Private Shared Function CollectGdiFamilyNameCandidates(
+            win32FamilyNames As IDictionary(Of CultureInfo, String),
+            familyNames As IDictionary(Of CultureInfo, String),
+            preferredFamilyName As String,
+            familyFallback As String
+        ) As List(Of String)
+            Dim candidates As New List(Of String)()
+
+            ' Win32 family names must precede typographic FamilyNames so subfamilies
+            ' (e.g., "Geource Sans CHS Medium") resolve to the right face instead of Regular.
+            AppendLocalizedCandidates(candidates, win32FamilyNames)
+            AppendLocalizedCandidates(candidates, familyNames)
+            AddUniqueCaseInsensitive(candidates, If(preferredFamilyName, String.Empty).Trim())
+            AddUniqueCaseInsensitive(candidates, If(familyFallback, String.Empty).Trim())
+
+            Return candidates
+        End Function
+
+        Private Shared Sub AppendLocalizedCandidates(target As List(Of String), dict As IDictionary(Of CultureInfo, String))
+            If dict Is Nothing OrElse dict.Count = 0 Then
+                Return
+            End If
+
+            Dim value As String = Nothing
+            If dict.TryGetValue(EnglishUsCulture, value) AndAlso Not String.IsNullOrWhiteSpace(value) Then
+                AddUniqueCaseInsensitive(target, value.Trim())
+            End If
+
+            If dict.TryGetValue(CultureInfo.CurrentUICulture, value) AndAlso Not String.IsNullOrWhiteSpace(value) Then
+                AddUniqueCaseInsensitive(target, value.Trim())
+            End If
+
+            If dict.TryGetValue(CultureInfo.InstalledUICulture, value) AndAlso Not String.IsNullOrWhiteSpace(value) Then
+                AddUniqueCaseInsensitive(target, value.Trim())
+            End If
+
+            For Each kvp In dict
+                If Not String.IsNullOrWhiteSpace(kvp.Value) Then
+                    AddUniqueCaseInsensitive(target, kvp.Value.Trim())
+                End If
+            Next
+        End Sub
 
         Private Shared Function GetPreferredLocalizedString(dict As IDictionary(Of CultureInfo, String), fallback As String) As String
             If dict Is Nothing OrElse dict.Count = 0 Then

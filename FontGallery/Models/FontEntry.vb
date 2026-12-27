@@ -17,6 +17,7 @@ Namespace Models
         Public Property FamilyName As String = String.Empty
         Public Property SubfamilyName As String = String.Empty
         Public Property GdiFamilyName As String = String.Empty
+        Public Property GdiFamilyNameCandidates As New List(Of String)()
         Public Property GdiStyle As System.Drawing.FontStyle = System.Drawing.FontStyle.Regular
         Public Property FilePath As String = String.Empty
         Public Property FaceIndex As Integer

@@ -67,14 +67,14 @@ Namespace Services
                 Return GetFallbackFont(emSize, FontStyle.Regular)
             End If
 
-            Dim primaryFamily = If(Not String.IsNullOrWhiteSpace(entry.GdiFamilyName), entry.GdiFamilyName, entry.FamilyName)
+            Dim primaryFamily = ResolvePrimaryFamily(entry)
             Dim secondaryFamily = If(
                 Not String.IsNullOrWhiteSpace(entry.FamilyName) AndAlso
                 Not String.Equals(primaryFamily, entry.FamilyName, StringComparison.OrdinalIgnoreCase),
                 entry.FamilyName,
                 Nothing)
 
-            Return GetFontInternal(primaryFamily, secondaryFamily, emSize, entry.GdiStyle)
+            Return GetFontInternal(primaryFamily, entry.GdiFamilyNameCandidates, secondaryFamily, emSize, entry.GdiStyle)
         End Function
 
         ''' <summary>
@@ -84,10 +84,16 @@ Namespace Services
             ThrowIfDisposed()
             ValidateEmSize(emSize)
 
-            Return GetFontInternal(familyName, Nothing, emSize, style)
+            Return GetFontInternal(familyName, Nothing, Nothing, emSize, style)
         End Function
 
-        Private Function GetFontInternal(familyName As String, secondaryFamilyName As String, emSize As Single, style As FontStyle) As Font
+        Private Function GetFontInternal(
+            familyName As String,
+            candidateFamilyNames As IReadOnlyList(Of String),
+            secondaryFamilyName As String,
+            emSize As Single,
+            style As FontStyle
+        ) As Font
             Dim normalizedFamily = If(familyName, String.Empty).Trim()
             If String.IsNullOrEmpty(normalizedFamily) Then
                 Return GetFallbackFont(emSize, style)
@@ -105,7 +111,7 @@ Namespace Services
                     Return existingNode.Value.Font
                 End If
 
-                Dim createdFont = CreateSafeFont(normalizedFamily, normalizedSecondary, emSize, style)
+                Dim createdFont = CreateSafeFont(normalizedFamily, candidateFamilyNames, normalizedSecondary, emSize, style)
                 Dim newNode As New LinkedListNode(Of CacheNode)(New CacheNode(key, createdFont))
                 _lruOrder.AddFirst(newNode)
                 _entries(key) = newNode
@@ -122,7 +128,7 @@ Namespace Services
             ThrowIfDisposed()
             ValidateEmSize(emSize)
 
-            Return GetFontInternal(SystemUiFamilyName, Nothing, emSize, style)
+            Return GetFontInternal(SystemUiFamilyName, Nothing, Nothing, emSize, style)
         End Function
 
         ''' <summary>
@@ -181,24 +187,60 @@ Namespace Services
             End If
         End Sub
 
-        Private Shared Function CreateSafeFont(familyName As String, secondaryFamilyName As String, emSize As Single, requestedStyle As FontStyle) As Font
+        Private Shared Function ResolvePrimaryFamily(entry As FontEntry) As String
+            If Not String.IsNullOrWhiteSpace(entry.GdiFamilyName) Then
+                Return entry.GdiFamilyName
+            End If
+
+            If entry.GdiFamilyNameCandidates IsNot Nothing Then
+                For Each candidate As String In entry.GdiFamilyNameCandidates
+                    If Not String.IsNullOrWhiteSpace(candidate) Then
+                        Return candidate
+                    End If
+                Next
+            End If
+
+            Return entry.FamilyName
+        End Function
+
+        Private Shared Function CreateSafeFont(
+            familyName As String,
+            candidateFamilyNames As IReadOnlyList(Of String),
+            secondaryFamilyName As String,
+            emSize As Single,
+            requestedStyle As FontStyle
+        ) As Font
             Dim font = TryCreateFromFamilyName(familyName, emSize, requestedStyle)
             If font IsNot Nothing Then
                 Return font
             End If
 
-            If Not String.IsNullOrEmpty(secondaryFamilyName) AndAlso
-               Not String.Equals(secondaryFamilyName, familyName, StringComparison.OrdinalIgnoreCase) Then
+            Dim tried As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            tried.Add(familyName)
+
+            If candidateFamilyNames IsNot Nothing Then
+                For Each candidate As String In candidateFamilyNames
+                    Dim trimmed = If(candidate, String.Empty).Trim()
+                    If String.IsNullOrEmpty(trimmed) OrElse Not tried.Add(trimmed) Then
+                        Continue For
+                    End If
+
+                    font = TryCreateFromFamilyName(trimmed, emSize, requestedStyle)
+                    If font IsNot Nothing Then
+                        Return font
+                    End If
+                Next
+            End If
+
+            If Not String.IsNullOrEmpty(secondaryFamilyName) AndAlso tried.Add(secondaryFamilyName) Then
                 font = TryCreateFromFamilyName(secondaryFamilyName, emSize, requestedStyle)
                 If font IsNot Nothing Then
                     Return font
                 End If
             End If
 
-            Dim fallbackName = SystemUiFamilyName
-            If Not String.Equals(fallbackName, familyName, StringComparison.OrdinalIgnoreCase) AndAlso
-               Not String.Equals(fallbackName, secondaryFamilyName, StringComparison.OrdinalIgnoreCase) Then
-                font = TryCreateFromFamilyName(fallbackName, emSize, requestedStyle)
+            If tried.Add(SystemUiFamilyName) Then
+                font = TryCreateFromFamilyName(SystemUiFamilyName, emSize, requestedStyle)
                 If font IsNot Nothing Then
                     Return font
                 End If
