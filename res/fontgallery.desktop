@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=FontGallery
+Comment=Installed system font previewer
+Exec=FontGallery.Avalonia
+Icon=fontgallery
+Terminal=false
+Categories=Graphics;Utility;
+StartupWMClass=FontGallery.Avalonia

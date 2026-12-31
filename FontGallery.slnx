@@ -1,3 +1,5 @@
 <Solution>
   <Project Path="FontGallery/FontGallery.vbproj" />
+  <Project Path="FontGallery.Avalonia/FontGallery.Avalonia.csproj" />
+  <Project Path="FontGallery.Tests/FontGallery.Tests.csproj" />
 </Solution>
