@@ -218,20 +218,21 @@ public class FontSearchEngineTests
     }
 
     [Fact]
-    public void GetFilterDefinitions_SixKeysInOrder()
+    public void GetFilterDefinitions_SevenKeysInOrder()
     {
         var defs = FontSearchEngine.GetFilterDefinitions();
-        Assert.Equal(new[] { "type", "lang", "var", "format", "feature", "special" }, defs.Select(d => d.Key));
+        Assert.Equal(new[] { "type", "lang", "var", "format", "feature", "special", "scope" }, defs.Select(d => d.Key));
         Assert.All(defs, d => Assert.NotEmpty(d.Examples));
         Assert.Contains("language", defs.First(d => d.Key == "lang").Aliases);
         Assert.Contains("has", defs.First(d => d.Key == "special").Aliases);
+        Assert.Contains("source", defs.First(d => d.Key == "scope").Aliases);
     }
 
     [Fact]
     public void GetSuggestions_EmptyText_AllKeys()
     {
         var suggestions = FontSearchEngine.GetSuggestions("", 0);
-        Assert.Equal(6, suggestions.Count);
+        Assert.Equal(7, suggestions.Count);
         Assert.All(suggestions, s =>
         {
             Assert.EndsWith(":", s.InsertText);

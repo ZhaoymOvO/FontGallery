@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using FontGallery.Models;
 
 namespace FontGallery.Platform;
 
@@ -61,6 +62,145 @@ public static class FontFileEnumerator
 
     internal static StringComparer PathComparer =>
         OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+
+    internal static StringComparison PathComparison =>
+        OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+
+    public static string GetXdgDataHome()
+    {
+        var xdg = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+        if (!string.IsNullOrWhiteSpace(xdg))
+        {
+            return xdg;
+        }
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share");
+    }
+
+    public static string GetUserFontInstallDirectory()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Microsoft", "Windows", "Fonts");
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Fonts");
+        }
+        return Path.Combine(GetXdgDataHome(), "fonts", "FontGallery");
+    }
+
+    public static string GetSystemFontInstallDirectory()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            return "/Library/Fonts";
+        }
+        return "/usr/local/share/fonts/FontGallery";
+    }
+
+    public static IReadOnlyList<string> GetAllowedSystemFontRoots()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return [Environment.GetFolderPath(Environment.SpecialFolder.Fonts)];
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            return ["/Library/Fonts", "/System/Library/Fonts"];
+        }
+        return ["/usr/local/share/fonts", "/usr/share/fonts"];
+    }
+
+    public static IReadOnlyList<string> GetAllowedUserFontRoots()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return
+            [
+                Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Microsoft", "Windows", "Fonts"),
+            ];
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            return [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Fonts")];
+        }
+
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return
+        [
+            Path.Combine(GetXdgDataHome(), "fonts"),
+            Path.Combine(profile, ".fonts"),
+            profile,
+        ];
+    }
+
+    public static FontScope ClassifyScope(string filePath) =>
+        ClassifyScope(filePath, GetAllowedUserFontRoots(), PathComparison);
+
+    internal static FontScope ClassifyScope(
+        string filePath,
+        IEnumerable<string> userRoots,
+        StringComparison comparison)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return FontScope.System;
+        }
+
+        foreach (var root in userRoots)
+        {
+            if (IsPathUnderRoot(filePath, root, comparison))
+            {
+                return FontScope.User;
+            }
+        }
+        return FontScope.System;
+    }
+
+    internal static bool IsPathUnderRoot(string path, string root, StringComparison comparison)
+    {
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(root))
+        {
+            return false;
+        }
+
+        string fullPath;
+        string fullRoot;
+        try
+        {
+            fullPath = NormalizePathForComparison(path);
+            fullRoot = NormalizePathForComparison(root);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+
+        if (fullRoot.Length == 0)
+        {
+            return false;
+        }
+
+        var rootWithSep = fullRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? fullRoot
+            : fullRoot + Path.DirectorySeparatorChar;
+
+        return fullPath.StartsWith(rootWithSep, comparison);
+    }
+
+    private static string NormalizePathForComparison(string path)
+    {
+        var normalized = path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+        return Path.GetFullPath(normalized);
+    }
 }
 
 /// <summary>

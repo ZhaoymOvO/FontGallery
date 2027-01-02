@@ -23,6 +23,17 @@ public static class FontSearchEngine
         ["feat"] = "feature",
         ["special"] = "special",
         ["has"] = "special",
+        ["scope"] = "scope",
+        ["source"] = "scope",
+    };
+
+    private static readonly Dictionary<string, string> ScopeValueAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["system"] = "system",
+        ["sys"] = "system",
+        ["global"] = "system",
+        ["user"] = "user",
+        ["local"] = "user",
     };
 
     private static readonly Dictionary<string, string> TypeValueAliases = new(StringComparer.OrdinalIgnoreCase)
@@ -129,6 +140,8 @@ public static class FontSearchEngine
         ["powerline"] = "Powerline glyphs",
         ["math"] = "Math Symbols",
         ["box"] = "Box Drawing",
+        ["system"] = "System-wide installed fonts",
+        ["user"] = "Per-user installed fonts",
     };
 
     /// <summary>
@@ -687,6 +700,9 @@ public static class FontSearchEngine
             case "special":
                 return SpecialValueAliases.TryGetValue(trimmed, out var specialMapped) ? specialMapped : trimmed.ToLowerInvariant();
 
+            case "scope":
+                return ScopeValueAliases.TryGetValue(trimmed, out var scopeMapped) ? scopeMapped : trimmed.ToLowerInvariant();
+
             default:
                 return trimmed.ToLowerInvariant();
         }
@@ -996,6 +1012,17 @@ public static class FontSearchEngine
             case "special":
                 return MatchesSpecialCharacter(entry, normalizedValue);
 
+            case "scope":
+                if (string.Equals(normalizedValue, "system", StringComparison.Ordinal))
+                {
+                    return entry.Scope == FontScope.System;
+                }
+                if (string.Equals(normalizedValue, "user", StringComparison.Ordinal))
+                {
+                    return entry.Scope == FontScope.User;
+                }
+                return false;
+
             default:
                 return false;
         }
@@ -1103,6 +1130,18 @@ public static class FontSearchEngine
                     ["box-drawing"] = "box",
                 },
                 examples: new[] { "special:emoji", "has:nerd,powerline", "special:color-emoji" }),
+            new(
+                key: "scope",
+                description: "Filter by font installation scope (system or user).",
+                aliases: new[] { "source" },
+                values: new[] { "system", "user" },
+                valueAliases: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["sys"] = "system",
+                    ["global"] = "system",
+                    ["local"] = "user",
+                },
+                examples: new[] { "scope:user", "scope:system", "-scope:system" }),
         };
     }
 }

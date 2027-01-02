@@ -8,15 +8,31 @@
         MinWidth="640" MinHeight="480"
         WindowStartupLocation="CenterScreen">
   <Grid RowDefinitions="Auto,*">
-    <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="8,8,8,4" Height="36">
+    <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" Margin="8,8,8,6" Height="32">
       <TextBlock Grid.Column="0" Text="search here: " VerticalAlignment="Center" Margin="4,0,8,0" />
-      <TextBox Grid.Column="1" x:Name="SearchBox" VerticalAlignment="Center" />
-      <Button Grid.Column="2" x:Name="HelpButton" Content="?" Width="32" Margin="8,0,0,0"
-              VerticalAlignment="Stretch" HorizontalContentAlignment="Center" />
+      <ComboBox Grid.Column="1" x:Name="ScopeFilterBox" SelectedIndex="0" Width="92" Height="32"
+                Margin="0,0,6,0" VerticalAlignment="Center" VerticalContentAlignment="Center">
+        <ComboBoxItem Content="All" />
+        <ComboBoxItem Content="User" />
+        <ComboBoxItem Content="System" />
+      </ComboBox>
+      <TextBox Grid.Column="2" x:Name="SearchBox" Height="32" VerticalAlignment="Center"
+               VerticalContentAlignment="Center" />
+      <Button Grid.Column="3" x:Name="InstallButton" Content="Install…" Height="32" Margin="6,0,0,0"
+              VerticalAlignment="Center" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
+      <Button Grid.Column="4" x:Name="RemoveButton" Content="Remove" Height="32" Margin="6,0,0,0"
+              IsEnabled="False" VerticalAlignment="Center" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
+      <Button Grid.Column="5" x:Name="HelpButton" Content="?" Width="32" Height="32" Margin="6,0,0,0"
+              VerticalAlignment="Center" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
     </Grid>
 
     <Grid Grid.Row="1" ColumnDefinitions="245,Auto,*" Margin="8,0,8,8">
       <ListBox Grid.Column="0" x:Name="FontList">
+        <ListBox.ContextMenu>
+          <ContextMenu>
+            <MenuItem x:Name="RemoveFontMenuItem" Header="Remove Font…" />
+          </ContextMenu>
+        </ListBox.ContextMenu>
         <ListBox.Styles>
           <Style Selector="ListBoxItem">
             <Setter Property="Padding" Value="0" />

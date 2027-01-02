@@ -1,0 +1,68 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="FontGallery.Views.FontActionDialog"
+        Width="480"
+        SizeToContent="Height"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource FgOverlayBackgroundBrush}">
+  <StackPanel Margin="18,16,18,16" Spacing="10">
+    <TextBlock x:Name="HeadingText"
+               FontSize="15"
+               FontWeight="Bold"
+               Foreground="{DynamicResource FgPrimaryForegroundBrush}"
+               TextWrapping="Wrap" />
+    <TextBlock x:Name="BodyText"
+               Foreground="{DynamicResource FgMutedForegroundBrush}"
+               TextWrapping="Wrap" />
+
+    <Border x:Name="WarningBanner"
+            IsVisible="False"
+            Padding="10,8"
+            CornerRadius="4"
+            BorderThickness="1"
+            BorderBrush="#D97706"
+            Background="{DynamicResource FgSurfaceSecondaryBrush}">
+      <TextBlock x:Name="WarningText"
+                 Foreground="#D97706"
+                 TextWrapping="Wrap" />
+    </Border>
+
+    <Border x:Name="DetailsBorder"
+            IsVisible="False"
+            Padding="8,6"
+            CornerRadius="4"
+            BorderThickness="1"
+            BorderBrush="{DynamicResource FgBorderBrush}"
+            Background="{DynamicResource FgSurfaceSecondaryBrush}">
+      <ScrollViewer MaxHeight="140">
+        <TextBlock x:Name="DetailsText"
+                   FontSize="12"
+                   Foreground="{DynamicResource FgPrimaryForegroundBrush}"
+                   TextWrapping="Wrap" />
+      </ScrollViewer>
+    </Border>
+
+    <StackPanel x:Name="InstallOptionsPanel" IsVisible="False" Spacing="6" Margin="0,2,0,0">
+      <TextBlock Text="Install for:"
+                 FontWeight="SemiBold"
+                 Foreground="{DynamicResource FgPrimaryForegroundBrush}" />
+      <RadioButton x:Name="UserScopeRadio"
+                   GroupName="InstallScope"
+                   IsChecked="True"
+                   Content="Current user (no admin required)" />
+      <RadioButton x:Name="SystemScopeRadio"
+                   GroupName="InstallScope"
+                   Content="All users / System (requires admin privileges)" />
+      <CheckBox x:Name="OverwriteCheckBox"
+                Content="Overwrite existing font files if present"
+                Margin="0,4,0,0" />
+    </StackPanel>
+
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,6,0,0">
+      <Button x:Name="CancelButton" Content="Cancel" IsCancel="True" MinWidth="84" HorizontalContentAlignment="Center" />
+      <Button x:Name="ConfirmButton" Content="OK" IsDefault="True" MinWidth="96" HorizontalContentAlignment="Center" />
+    </StackPanel>
+  </StackPanel>
+</Window>

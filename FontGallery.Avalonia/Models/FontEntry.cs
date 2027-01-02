@@ -14,6 +14,7 @@ public class FontEntry
     public string SubfamilyName { get; set; } = string.Empty;
     public string FilePath { get; set; } = string.Empty;
     public int FaceIndex { get; set; }
+    public FontScope Scope { get; set; } = FontScope.System;
     public string Format { get; set; } = string.Empty;
     public bool IsVariable { get; set; }
     public int WeightClass { get; set; } = 400;

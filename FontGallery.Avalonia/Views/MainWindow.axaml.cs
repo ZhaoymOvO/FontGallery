@@ -1,9 +1,12 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using FontGallery.Controls;
 using FontGallery.Models;
+using FontGallery.Platform;
 using FontGallery.Services;
 
 namespace FontGallery.Views;
@@ -11,12 +14,14 @@ namespace FontGallery.Views;
 public partial class MainWindow : Window
 {
     private readonly FontDiscoveryService _discovery = new();
+    private readonly FontManagementService _fontManager = new();
     private readonly DispatcherTimer _debounce;
     private readonly SearchSuggestionPopup _suggestionPopup = new();
     private List<FontEntry> _allFonts = new();
     private CancellationTokenSource? _loadCts;
     private bool _updatingList;
     private bool _suppressSuggestionRefresh;
+    private bool _initialLoadCompleted;
     private SearchHelpWindow? _helpWindow;
 
     /// <summary>Shared typeface LRU for font list item rendering.</summary>
@@ -50,8 +55,13 @@ public partial class MainWindow : Window
 
         SearchBox.KeyDown += OnSearchBoxKeyDown;
         SearchBox.LostFocus += (_, _) => _suggestionPopup.Hide();
+        ScopeFilterBox.SelectionChanged += (_, _) => ApplyFilter();
+        InstallButton.Click += async (_, _) => await InstallFontsAsync();
+        RemoveButton.Click += async (_, _) => await RemoveSelectedFontAsync();
+        RemoveFontMenuItem.Click += async (_, _) => await RemoveSelectedFontAsync();
         _suggestionPopup.SuggestionAccepted += (_, suggestion) => AcceptSuggestion(suggestion);
         HelpButton.Click += (_, _) => OpenHelpWindow();
+        AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
         OverlayLayer.Children.Add(_suggestionPopup);
         SizeChanged += (_, _) =>
         {
@@ -95,8 +105,7 @@ public partial class MainWindow : Window
         var token = _loadCts.Token;
 
         Title = "FontGallery - Loading fonts...";
-        SearchBox.IsEnabled = false;
-        HelpButton.IsEnabled = false;
+        SetControlsEnabled(false);
         LoadingStatus.Text = "Reading OpenType metadata and language coverage...";
         LoadingOverlay.IsVisible = true;
 
@@ -129,18 +138,51 @@ public partial class MainWindow : Window
             if (!token.IsCancellationRequested)
             {
                 LoadingOverlay.IsVisible = false;
-                SearchBox.IsEnabled = true;
-                HelpButton.IsEnabled = true;
+                SetControlsEnabled(true);
+                if (!_initialLoadCompleted)
+                {
+                    _initialLoadCompleted = true;
+                    Dispatcher.UIThread.Post(() => SearchBox.Focus(), DispatcherPriority.Input);
+                }
             }
+        }
+    }
+
+    private void SetControlsEnabled(bool enabled)
+    {
+        SearchBox.IsEnabled = enabled;
+        ScopeFilterBox.IsEnabled = enabled;
+        InstallButton.IsEnabled = enabled;
+        HelpButton.IsEnabled = enabled;
+        RemoveButton.IsEnabled = enabled && FontList.SelectedItem is FontEntry;
+    }
+
+    private void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.F)
+        {
+            if (SearchBox.IsEnabled)
+            {
+                SearchBox.Focus();
+                SearchBox.SelectAll();
+            }
+            e.Handled = true;
         }
     }
 
     private void ApplyFilter()
     {
         var raw = SearchBox.Text ?? string.Empty;
-        var filtered = FontSearchEngine.Filter(_allFonts, raw);
+        IEnumerable<FontEntry> scopeFiltered = ScopeFilterBox.SelectedIndex switch
+        {
+            1 => _allFonts.Where(f => f.Scope == FontScope.User),
+            2 => _allFonts.Where(f => f.Scope == FontScope.System),
+            _ => _allFonts,
+        };
+        var filtered = FontSearchEngine.Filter(scopeFiltered, raw);
 
-        Title = string.IsNullOrWhiteSpace(raw)
+        var hasScopeFilter = ScopeFilterBox.SelectedIndex is 1 or 2;
+        Title = string.IsNullOrWhiteSpace(raw) && !hasScopeFilter
             ? $"FontGallery ({_allFonts.Count} fonts)"
             : $"FontGallery ({filtered.Count} / {_allFonts.Count} fonts)";
 
@@ -159,6 +201,7 @@ public partial class MainWindow : Window
 
     private void UpdateSelection(FontEntry? entry)
     {
+        RemoveButton.IsEnabled = entry is not null && SearchBox.IsEnabled;
         if (entry is null)
         {
             PreviewBox.SetFont(null, 0);
@@ -168,6 +211,143 @@ public partial class MainWindow : Window
 
         PreviewBox.SetFont(entry.FilePath, entry.FaceIndex);
         AttributesView.SetSections(BuildSections(entry));
+    }
+
+    private async Task InstallFontsAsync()
+    {
+        if (StorageProvider is null)
+        {
+            return;
+        }
+
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Select Font Files to Install",
+            AllowMultiple = true,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("Font files")
+                {
+                    Patterns = ["*.ttf", "*.otf", "*.ttc", "*.otc"],
+                },
+            ],
+        });
+
+        var paths = files
+            .Select(f => f.TryGetLocalPath())
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p!)
+            .ToList();
+
+        if (paths.Count == 0)
+        {
+            return;
+        }
+
+        var choice = await FontActionDialog.ShowInstallDialogAsync(this, paths);
+        if (choice is null)
+        {
+            return;
+        }
+
+        SetControlsEnabled(false);
+        LoadingStatus.Text = choice.Scope == FontScope.System
+            ? "Installing system font(s)..."
+            : "Installing user font(s)...";
+        LoadingOverlay.IsVisible = true;
+
+        FontOperationResult result;
+        try
+        {
+            result = await _fontManager.InstallFontsAsync(
+                paths, choice.Scope, choice.OverwriteExisting, new SudoPasswordDialog.PromptAdapter(this));
+        }
+        finally
+        {
+            LoadingOverlay.IsVisible = false;
+            SetControlsEnabled(true);
+        }
+
+        if (result.Cancelled)
+        {
+            return;
+        }
+
+        if (!result.Success)
+        {
+            await FontActionDialog.ShowMessageAsync(this, "Install Failed", "Could not install font(s)", result.ErrorMessage, result.Warnings);
+            return;
+        }
+
+        if (result.Warnings.Count > 0)
+        {
+            await FontActionDialog.ShowMessageAsync(
+                this,
+                "Install Complete with Warnings",
+                $"Installed {result.AffectedCount} font file(s).",
+                "Some non-fatal warnings occurred:",
+                result.Warnings);
+        }
+
+        await LoadFontsAsync();
+    }
+
+    private async Task RemoveSelectedFontAsync()
+    {
+        if (FontList.SelectedItem is not FontEntry entry)
+        {
+            return;
+        }
+
+        var affectedFaces = _allFonts
+            .Where(f => string.Equals(f.FilePath, entry.FilePath, FontFileEnumerator.PathComparison))
+            .Select(f => f.DisplayName)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var isManaged = _fontManager.IsManagedByApp(entry.FilePath);
+        var confirmed = await FontActionDialog.ShowRemoveDialogAsync(this, entry, affectedFaces, isManaged);
+        if (!confirmed)
+        {
+            return;
+        }
+
+        // Release cached native handles before deletion so Windows does not reject removal due to file locks.
+        PreviewBox.SetFont(null, 0);
+        ListCache.Clear();
+
+        SetControlsEnabled(false);
+        LoadingStatus.Text = entry.Scope == FontScope.System
+            ? "Removing system font..."
+            : "Removing user font...";
+        LoadingOverlay.IsVisible = true;
+
+        FontOperationResult result;
+        try
+        {
+            result = await _fontManager.RemoveFontFileAsync(
+                entry.FilePath, entry.Scope, new SudoPasswordDialog.PromptAdapter(this));
+        }
+        finally
+        {
+            LoadingOverlay.IsVisible = false;
+            SetControlsEnabled(true);
+        }
+
+        if (result.Cancelled)
+        {
+            UpdateSelection(FontList.SelectedItem as FontEntry);
+            return;
+        }
+
+        if (!result.Success)
+        {
+            await FontActionDialog.ShowMessageAsync(this, "Remove Failed", "Could not remove font", result.ErrorMessage, result.Warnings);
+            UpdateSelection(FontList.SelectedItem as FontEntry);
+            return;
+        }
+
+        await LoadFontsAsync();
     }
 
     internal static List<AttributeSection> BuildSections(FontEntry entry)
@@ -206,6 +386,7 @@ public partial class MainWindow : Window
         }
 
         var legal = new AttributeSection("File & Legal");
+        legal.Rows.Add(new AttributeRow("Scope", entry.Scope == FontScope.User ? "User" : "System"));
         legal.Rows.Add(new AttributeRow("Format", entry.Format.ToUpperInvariant()));
         legal.Rows.Add(new AttributeRow("File Path", entry.FilePath));
         legal.Rows.Add(new AttributeRow("Glyph Count", entry.Metadata.GlyphCount.ToString("N0")));

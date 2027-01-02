@@ -169,6 +169,7 @@ public sealed class FontDiscoveryService
             GroupKey = groupKey,
             FilePath = filePath,
             FaceIndex = faceIndex,
+            Scope = FontFileEnumerator.ClassifyScope(filePath),
             Format = DetermineFormat(filePath, info),
             IsVariable = info.IsVariable,
             FamilyName = familyName,
