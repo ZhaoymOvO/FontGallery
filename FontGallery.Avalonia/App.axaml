@@ -2,6 +2,44 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="FontGallery.App"
              RequestedThemeVariant="Default">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="FgBorderBrush" Color="#D9D9D9" />
+          <SolidColorBrush x:Key="FgPopupBorderBrush" Color="#C5C5C5" />
+          <SolidColorBrush x:Key="FgOverlayBackgroundBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="FgSurfaceSecondaryBrush" Color="#F5F5F5" />
+          <SolidColorBrush x:Key="FgCardBackgroundBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="FgPrimaryForegroundBrush" Color="#1F1F1F" />
+          <SolidColorBrush x:Key="FgMutedForegroundBrush" Color="#606060" />
+          <SolidColorBrush x:Key="FgAccentForegroundBrush" Color="#1A56DB" />
+          <SolidColorBrush x:Key="FgGroupTitleBrush" Color="#003399" />
+          <SolidColorBrush x:Key="FgRowDividerBrush" Color="#F0F0F0" />
+          <SolidColorBrush x:Key="FgSelectionBackgroundBrush" Color="#CCE8FF" />
+          <SolidColorBrush x:Key="FgSelectionBorderBrush" Color="#99D1FF" />
+          <SolidColorBrush x:Key="FgChipBackgroundBrush" Color="#E8F0FE" />
+          <SolidColorBrush x:Key="FgChipBorderBrush" Color="#C5D9F8" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="FgBorderBrush" Color="#3F3F46" />
+          <SolidColorBrush x:Key="FgPopupBorderBrush" Color="#454545" />
+          <SolidColorBrush x:Key="FgOverlayBackgroundBrush" Color="#1E1E1E" />
+          <SolidColorBrush x:Key="FgSurfaceSecondaryBrush" Color="#181818" />
+          <SolidColorBrush x:Key="FgCardBackgroundBrush" Color="#252526" />
+          <SolidColorBrush x:Key="FgPrimaryForegroundBrush" Color="#F0F0F0" />
+          <SolidColorBrush x:Key="FgMutedForegroundBrush" Color="#A0A0A0" />
+          <SolidColorBrush x:Key="FgAccentForegroundBrush" Color="#60A5FA" />
+          <SolidColorBrush x:Key="FgGroupTitleBrush" Color="#7AA2F7" />
+          <SolidColorBrush x:Key="FgRowDividerBrush" Color="#2D2D30" />
+          <SolidColorBrush x:Key="FgSelectionBackgroundBrush" Color="#264F78" />
+          <SolidColorBrush x:Key="FgSelectionBorderBrush" Color="#3B82F6" />
+          <SolidColorBrush x:Key="FgChipBackgroundBrush" Color="#1E3A5F" />
+          <SolidColorBrush x:Key="FgChipBorderBrush" Color="#2D5387" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
   <Application.Styles>
     <FluentTheme />
   </Application.Styles>

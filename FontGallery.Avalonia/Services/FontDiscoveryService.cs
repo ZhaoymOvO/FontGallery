@@ -28,6 +28,10 @@ public sealed class FontDiscoveryService
     private static readonly int[] MathSample = [0x2200, 0x2202, 0x2206, 0x220F, 0x2211, 0x221A, 0x221E, 0x222B, 0x2248, 0x2260];
     private static readonly int[] BoxDrawingSample = [0x2500, 0x2502, 0x250C, 0x2510, 0x2514, 0x2518, 0x251C, 0x2524, 0x253C];
 
+    // Union of all sample code points, sorted ascending so OpenTypeMetadataReader only
+    // checks these code points instead of materializing full cmap sets for large CJK fonts.
+    private static readonly int[] AllSampleCodePoints = BuildAllSampleCodePoints();
+
     private readonly IFontFileEnumerator _enumerator;
 
     public FontDiscoveryService(IFontFileEnumerator? enumerator = null) =>
@@ -43,43 +47,86 @@ public sealed class FontDiscoveryService
 
     private List<FontEntry> DiscoverFontsInternal(CancellationToken cancellationToken, IProgress<int>? progress)
     {
-        var entriesByKey = new Dictionary<string, FontEntry>(StringComparer.OrdinalIgnoreCase);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var filePaths = _enumerator.EnumerateFontFiles().ToList();
+        var entriesByKey = new Dictionary<string, FontEntry>(FontFileEnumerator.PathComparer);
+        var mergeLock = new object();
         var lastReportedCount = 0;
 
-        foreach (var filePath in _enumerator.EnumerateFontFiles())
+        var parallelOptions = new ParallelOptions
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            CancellationToken = cancellationToken,
+            MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount),
+        };
 
-            var faceCount = OpenTypeMetadataReader.ReadFaceCount(filePath);
-            for (var faceIndex = 0; faceIndex < faceCount; faceIndex++)
+        Parallel.ForEach(filePaths, parallelOptions, filePath =>
+        {
+            parallelOptions.CancellationToken.ThrowIfCancellationRequested();
+
+            var faces = OpenTypeMetadataReader.ReadAllFaces(
+                filePath,
+                readCodePoints: true,
+                sortedSampleCodePoints: AllSampleCodePoints);
+
+            if (faces.Count == 0)
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                return;
+            }
 
-                var info = OpenTypeMetadataReader.ReadFace(filePath, faceIndex, readCodePoints: true);
+            var normalizedPath = OperatingSystem.IsLinux() ? filePath : filePath.ToLowerInvariant();
+            List<(string GroupKey, OpenTypeFileInfo Info, FontEntry Entry)>? parsed = null;
+
+            for (var faceIndex = 0; faceIndex < faces.Count; faceIndex++)
+            {
+                parallelOptions.CancellationToken.ThrowIfCancellationRequested();
+
+                var info = faces[faceIndex];
                 if (!info.IsValid)
                 {
                     continue;
                 }
 
-                var groupKey = $"{filePath.ToLowerInvariant()}#{faceIndex}";
-                if (entriesByKey.TryGetValue(groupKey, out var existing))
-                {
-                    if (existing.IsVariable)
-                    {
-                        AddUniqueRange(existing.NamedInstances, info.NamedInstanceNames);
-                    }
-                    continue;
-                }
+                var groupKey = $"{normalizedPath}#{faceIndex}";
+                var entry = BuildFontEntry(info, filePath, faceIndex, groupKey);
+                parsed ??= new List<(string, OpenTypeFileInfo, FontEntry)>(faces.Count);
+                parsed.Add((groupKey, info, entry));
+            }
 
-                entriesByKey[groupKey] = BuildFontEntry(info, filePath, faceIndex, groupKey);
+            if (parsed is null)
+            {
+                return;
+            }
+
+            int reportCount = -1;
+            lock (mergeLock)
+            {
+                foreach (var (groupKey, info, entry) in parsed)
+                {
+                    if (entriesByKey.TryGetValue(groupKey, out var existing))
+                    {
+                        if (existing.IsVariable)
+                        {
+                            AddUniqueRange(existing.NamedInstances, info.NamedInstanceNames);
+                        }
+                        continue;
+                    }
+
+                    entriesByKey[groupKey] = entry;
+                }
 
                 if (progress is not null && entriesByKey.Count - lastReportedCount >= 15)
                 {
                     lastReportedCount = entriesByKey.Count;
-                    progress.Report(lastReportedCount);
+                    reportCount = lastReportedCount;
                 }
             }
-        }
+
+            if (reportCount >= 0)
+            {
+                progress!.Report(reportCount);
+            }
+        });
 
         if (progress is not null && entriesByKey.Count != lastReportedCount)
         {
@@ -90,6 +137,24 @@ public sealed class FontDiscoveryService
         results.Sort((a, b) => StringComparer.CurrentCultureIgnoreCase.Compare(a.DisplayName, b.DisplayName));
         return results;
     }
+
+    private static int[] BuildAllSampleCodePoints() =>
+        BasicLatinSample
+            .Concat(TraditionalChineseSample)
+            .Concat(SimplifiedChineseSample)
+            .Concat(JapaneseSample)
+            .Concat(KoreanSample)
+            .Concat(CyrillicSample)
+            .Concat(GreekSample)
+            .Concat(ArabicSample)
+            .Concat(EmojiSample)
+            .Concat(PowerlineSample)
+            .Concat(NerdFontSample)
+            .Concat(MathSample)
+            .Concat(BoxDrawingSample)
+            .Distinct()
+            .OrderBy(cp => cp)
+            .ToArray();
 
     private static FontEntry BuildFontEntry(OpenTypeFileInfo info, string filePath, int faceIndex, string groupKey)
     {

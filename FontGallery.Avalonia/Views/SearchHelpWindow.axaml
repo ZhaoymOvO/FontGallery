@@ -1,6 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:controls="using:FontGallery.Controls"
         x:Class="FontGallery.Views.SearchHelpWindow"
         Title="Search Syntax Guide"
         Width="760" Height="640"
@@ -10,16 +9,14 @@
   <Grid RowDefinitions="Auto,1,*">
     <StackPanel Grid.Row="0" Margin="14,12,14,10" Spacing="4">
       <TextBlock Text="Search Syntax Guide" FontSize="17" FontWeight="Bold" />
-      <TextBlock TextWrapping="Wrap" Foreground="#606060"
+      <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource FgMutedForegroundBrush}"
                  Text="Combine free text with filters: key:value  |  -key:value (exclude)  |  key:v1,v2 (OR)  |  &quot;quoted phrase&quot;" />
-      <TextBlock TextWrapping="Wrap" Foreground="#606060"
+      <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource FgMutedForegroundBrush}"
                  Text="Click any example below to append it to the search box." />
     </StackPanel>
-    <Border Grid.Row="1" Background="#D9D9D9" />
-    <ScrollViewer Grid.Row="2" Background="#F5F5F5">
+    <Border Grid.Row="1" Background="{DynamicResource FgBorderBrush}" />
+    <ScrollViewer Grid.Row="2" Background="{DynamicResource FgSurfaceSecondaryBrush}">
       <ItemsControl x:Name="CardsHost" Margin="12,10,8,12" />
     </ScrollViewer>
-    <controls:SurfaceCapture Grid.RowSpan="3" x:Name="HelpCapture" FileName="help-window.png"
-                             IsArmed="False" IsHitTestVisible="False" Height="1" />
   </Grid>
 </Window>

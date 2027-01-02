@@ -1,9 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
-using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
-using Avalonia.Styling;
 using FontGallery.Models;
 using FontGallery.Services;
 
@@ -16,11 +15,6 @@ namespace FontGallery.Views;
 /// </summary>
 public partial class SearchHelpWindow : Window
 {
-    private static readonly IBrush KeyBrush = new SolidColorBrush(Color.FromRgb(0x1A, 0x56, 0xDB));
-    private static readonly IBrush MutedBrush = new SolidColorBrush(Color.FromRgb(0x60, 0x60, 0x60));
-    private static readonly IBrush ChipBack = new SolidColorBrush(Color.FromRgb(0xE8, 0xF0, 0xFE));
-    private static readonly IBrush ChipBorder = new SolidColorBrush(Color.FromRgb(0xC5, 0xD9, 0xF8));
-
     public event EventHandler<string>? ExampleQuerySelected;
 
     public SearchHelpWindow()
@@ -30,15 +24,6 @@ public partial class SearchHelpWindow : Window
 
         CardsHost.ItemsSource = FontSearchEngine.GetFilterDefinitions();
         CardsHost.ItemTemplate = new FuncDataTemplate<SearchFilterDefinition>((def, _) => BuildCard(def));
-
-        Opened += (_, _) =>
-        {
-            if (Environment.GetCommandLineArgs().Contains("--demo-help"))
-            {
-                HelpCapture.IsArmed = true;
-                HelpCapture.Rearm();
-            }
-        };
     }
 
     private Control BuildCard(SearchFilterDefinition def)
@@ -53,10 +38,10 @@ public partial class SearchHelpWindow : Window
         stack.Children.Add(new TextBlock
         {
             Text = header,
-            Foreground = KeyBrush,
             FontWeight = FontWeight.Bold,
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
+            [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("FgAccentForegroundBrush"),
         });
 
         stack.Children.Add(new TextBlock { Text = def.Description, TextWrapping = TextWrapping.Wrap });
@@ -66,8 +51,8 @@ public partial class SearchHelpWindow : Window
             stack.Children.Add(new TextBlock
             {
                 Text = $"Values: {string.Join(", ", def.Values)}",
-                Foreground = MutedBrush,
                 TextWrapping = TextWrapping.Wrap,
+                [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("FgMutedForegroundBrush"),
             });
         }
 
@@ -77,8 +62,8 @@ public partial class SearchHelpWindow : Window
             stack.Children.Add(new TextBlock
             {
                 Text = $"Shortcuts: {string.Join(", ", shortcuts)}",
-                Foreground = MutedBrush,
                 TextWrapping = TextWrapping.Wrap,
+                [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("FgMutedForegroundBrush"),
             });
         }
 
@@ -92,11 +77,11 @@ public partial class SearchHelpWindow : Window
                     Content = example,
                     Padding = new Thickness(6, 2),
                     Margin = new Thickness(0, 0, 6, 4),
-                    Background = ChipBack,
-                    BorderBrush = ChipBorder,
                     BorderThickness = new Thickness(1),
-                    Foreground = KeyBrush,
                     FontSize = 12,
+                    [!Button.BackgroundProperty] = new DynamicResourceExtension("FgChipBackgroundBrush"),
+                    [!Button.BorderBrushProperty] = new DynamicResourceExtension("FgChipBorderBrush"),
+                    [!Button.ForegroundProperty] = new DynamicResourceExtension("FgAccentForegroundBrush"),
                 };
                 var query = example;
                 chip.Click += (_, _) => ExampleQuerySelected?.Invoke(this, query);
@@ -108,11 +93,11 @@ public partial class SearchHelpWindow : Window
         return new Border
         {
             Child = stack,
-            Background = Brushes.White,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xD9, 0xD9, 0xD9)),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(12, 10),
             Margin = new Thickness(0, 0, 0, 10),
+            [!Border.BackgroundProperty] = new DynamicResourceExtension("FgCardBackgroundBrush"),
+            [!Border.BorderBrushProperty] = new DynamicResourceExtension("FgBorderBrush"),
         };
     }
 }

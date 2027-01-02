@@ -58,6 +58,9 @@ public static class FontFileEnumerator
 
     internal static bool IsFontFile(string path) =>
         FontExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
+    internal static StringComparer PathComparer =>
+        OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
 }
 
 /// <summary>
@@ -96,12 +99,17 @@ public sealed class FontconfigFileEnumerator : IFontFileEnumerator
                 return null;
             }
 
-            var output = process.StandardOutput.ReadToEnd();
+            // Drain stdout and stderr concurrently so neither pipe buffer can deadlock
+            // and WaitForExit reliably enforces the timeout if fc-list stalls.
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
             if (!process.WaitForExit(30_000))
             {
                 try { process.Kill(); } catch (InvalidOperationException) { }
                 return null;
             }
+            var output = stdoutTask.GetAwaiter().GetResult();
+            try { stderrTask.GetAwaiter().GetResult(); } catch (IOException) { }
             if (process.ExitCode != 0)
             {
                 return null;
@@ -131,7 +139,7 @@ public sealed class DirectoryFileEnumerator : IFontFileEnumerator
 
     public IEnumerable<string> EnumerateFontFiles()
     {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(FontFileEnumerator.PathComparer);
         foreach (var root in _roots)
         {
             if (string.IsNullOrEmpty(root) || !Directory.Exists(root))

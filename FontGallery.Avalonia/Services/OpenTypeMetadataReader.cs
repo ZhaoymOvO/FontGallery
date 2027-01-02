@@ -97,11 +97,9 @@ public static class OpenTypeMetadataReader
     /// </summary>
     public static OpenTypeFileInfo ReadFace(string filePath, int faceIndex, bool readCodePoints = false)
     {
-        var info = new OpenTypeFileInfo();
-
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
         {
-            return info;
+            return new OpenTypeFileInfo();
         }
 
         try
@@ -109,7 +107,7 @@ public static class OpenTypeMetadataReader
             using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             if (fs.Length < 12)
             {
-                return info;
+                return new OpenTypeFileInfo();
             }
 
             long sfntOffset = 0;
@@ -118,141 +116,227 @@ public static class OpenTypeMetadataReader
             if (headerTag == "ttcf")
             {
                 // TrueType/OpenType Collection header: tag(4), majorVersion(2), minorVersion(2), numFonts(4)
-                if (fs.Length < 12)
-                {
-                    return info;
-                }
                 fs.Seek(8, SeekOrigin.Begin);
                 var numFonts = ReadUInt32BE(fs);
                 if (faceIndex < 0 || (long)faceIndex >= (long)numFonts)
                 {
-                    return info;
+                    return new OpenTypeFileInfo();
                 }
                 var offsetPos = 12L + (long)faceIndex * 4L;
                 if (offsetPos + 4 > fs.Length)
                 {
-                    return info;
+                    return new OpenTypeFileInfo();
                 }
                 fs.Seek(offsetPos, SeekOrigin.Begin);
                 sfntOffset = (long)ReadUInt32BE(fs);
             }
-
-            if (sfntOffset < 0 || sfntOffset + 12 > fs.Length)
+            else if (faceIndex != 0)
             {
-                return info;
+                return new OpenTypeFileInfo();
             }
 
-            fs.Seek(sfntOffset, SeekOrigin.Begin);
-            var sfntVersionBytes = ReadBytesExact(fs, 4);
-            if (sfntVersionBytes is null)
+            return ReadFaceFromStream(fs, sfntOffset, readCodePoints, sortedSampleCodePoints: null);
+        }
+        catch (IOException)
+        {
+            return new OpenTypeFileInfo();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return new OpenTypeFileInfo();
+        }
+        catch (InvalidDataException)
+        {
+            return new OpenTypeFileInfo();
+        }
+        catch (ArgumentException)
+        {
+            return new OpenTypeFileInfo();
+        }
+    }
+
+    /// <summary>
+    /// Reads OpenType metadata for all faces in a font file using a single open stream.
+    /// When <paramref name="sortedSampleCodePoints"/> is supplied (must be sorted ascending),
+    /// only those code points are checked against the cmap table instead of materializing
+    /// every mapped code point in the font.
+    /// </summary>
+    public static List<OpenTypeFileInfo> ReadAllFaces(
+        string filePath,
+        bool readCodePoints = false,
+        int[]? sortedSampleCodePoints = null)
+    {
+        var results = new List<OpenTypeFileInfo>();
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+        {
+            return results;
+        }
+
+        var normalizedSamples = EnsureSorted(sortedSampleCodePoints);
+
+        try
+        {
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (fs.Length < 12)
             {
-                return info;
+                return results;
             }
 
-            var sfntVersionTag = Encoding.ASCII.GetString(sfntVersionBytes);
-            var sfntVersionNum = ToUInt32BE(sfntVersionBytes, 0);
-            info.IsCff = sfntVersionTag == "OTTO";
-
-            var isValidSfnt = info.IsCff || sfntVersionNum == 0x10000u || sfntVersionTag == "true" || sfntVersionTag == "typ1";
-            if (!isValidSfnt)
+            var headerTag = ReadTag(fs);
+            if (headerTag == "ttcf")
             {
-                return info;
-            }
-
-            var numTables = ReadUInt16BE(fs);
-            fs.Seek(6, SeekOrigin.Current); // searchRange, entrySelector, rangeShift
-
-            var tables = new Dictionary<string, TableRecord>(StringComparer.Ordinal);
-            for (var i = 0; i < (int)numTables; i++)
-            {
-                if (fs.Position + 16 > fs.Length)
+                fs.Seek(8, SeekOrigin.Begin);
+                var numFonts = ReadUInt32BE(fs);
+                var maxPossibleFaces = (fs.Length - 12L) / 4L;
+                var faceCount = (int)Math.Min((long)numFonts, Math.Min(maxPossibleFaces, int.MaxValue));
+                if (faceCount <= 0)
                 {
-                    break;
+                    return results;
                 }
-                var tag = ReadTag(fs);
-                fs.Seek(4, SeekOrigin.Current); // checkSum
-                var offset = ReadUInt32BE(fs);
-                var length = ReadUInt32BE(fs);
 
-                if ((long)offset >= 0 && (long)offset + (long)length <= fs.Length)
+                var offsets = new long[faceCount];
+                for (var i = 0; i < faceCount; i++)
                 {
-                    tables[tag] = new TableRecord(offset, length);
+                    offsets[i] = (long)ReadUInt32BE(fs);
                 }
-            }
 
-            info.IsValid = true;
-            info.HasColorTable = tables.ContainsKey("COLR") || tables.ContainsKey("CBDT") || tables.ContainsKey("sbix") || tables.ContainsKey("SVG ");
-            info.HasMathTable = tables.ContainsKey("MATH");
-
-            if (tables.TryGetValue("OS/2", out var os2))
-            {
-                ReadOs2Table(fs, os2, info);
-            }
-
-            if (tables.TryGetValue("post", out var post))
-            {
-                ReadPostTable(fs, post, info);
-            }
-
-            var nameById = new Dictionary<ushort, string>();
-            if (tables.TryGetValue("name", out var name))
-            {
-                nameById = ReadNameTable(fs, name, info);
-                if (nameById.TryGetValue(4, out var fullName))
+                results.Capacity = faceCount;
+                for (var i = 0; i < faceCount; i++)
                 {
-                    info.FullName = fullName;
-                }
-                if (nameById.TryGetValue(6, out var postScriptName))
-                {
-                    info.PostScriptName = postScriptName;
+                    results.Add(ReadFaceFromStream(fs, offsets[i], readCodePoints, normalizedSamples));
                 }
             }
-
-            if (tables.TryGetValue("maxp", out var maxp))
+            else
             {
-                ReadMaxpTable(fs, maxp, info);
-            }
-
-            if (tables.TryGetValue("head", out var head))
-            {
-                ReadHeadTable(fs, head, info);
-            }
-
-            if (readCodePoints && tables.TryGetValue("cmap", out var cmap))
-            {
-                info.CodePoints = ReadCmapTable(fs, cmap);
-            }
-
-            if (tables.TryGetValue("fvar", out var fvar))
-            {
-                ReadFvarTable(fs, fvar, nameById, info);
-            }
-
-            if (tables.TryGetValue("GSUB", out var gsub))
-            {
-                ReadLayoutFeatureList(fs, gsub, info.TypographyFeatures);
-            }
-
-            if (tables.TryGetValue("GPOS", out var gpos))
-            {
-                ReadLayoutFeatureList(fs, gpos, info.TypographyFeatures);
+                results.Add(ReadFaceFromStream(fs, 0, readCodePoints, normalizedSamples));
             }
         }
         catch (IOException)
         {
-            return info;
+            return results;
         }
         catch (UnauthorizedAccessException)
         {
-            return info;
+            return results;
         }
         catch (InvalidDataException)
         {
-            return info;
+            return results;
         }
         catch (ArgumentException)
         {
+            return results;
+        }
+
+        return results;
+    }
+
+    private static OpenTypeFileInfo ReadFaceFromStream(
+        FileStream fs,
+        long sfntOffset,
+        bool readCodePoints,
+        int[]? sortedSampleCodePoints)
+    {
+        var info = new OpenTypeFileInfo();
+        if (sfntOffset < 0 || sfntOffset + 12 > fs.Length)
+        {
             return info;
+        }
+
+        fs.Seek(sfntOffset, SeekOrigin.Begin);
+        var sfntVersionBytes = ReadBytesExact(fs, 4);
+        if (sfntVersionBytes is null)
+        {
+            return info;
+        }
+
+        var sfntVersionTag = Encoding.ASCII.GetString(sfntVersionBytes);
+        var sfntVersionNum = ToUInt32BE(sfntVersionBytes, 0);
+        info.IsCff = sfntVersionTag == "OTTO";
+
+        var isValidSfnt = info.IsCff || sfntVersionNum == 0x10000u || sfntVersionTag == "true" || sfntVersionTag == "typ1";
+        if (!isValidSfnt)
+        {
+            return info;
+        }
+
+        var numTables = ReadUInt16BE(fs);
+        fs.Seek(6, SeekOrigin.Current); // searchRange, entrySelector, rangeShift
+
+        var tables = new Dictionary<string, TableRecord>(StringComparer.Ordinal);
+        for (var i = 0; i < (int)numTables; i++)
+        {
+            if (fs.Position + 16 > fs.Length)
+            {
+                break;
+            }
+            var tag = ReadTag(fs);
+            fs.Seek(4, SeekOrigin.Current); // checkSum
+            var offset = ReadUInt32BE(fs);
+            var length = ReadUInt32BE(fs);
+
+            if ((long)offset >= 0 && (long)offset + (long)length <= fs.Length)
+            {
+                tables[tag] = new TableRecord(offset, length);
+            }
+        }
+
+        info.IsValid = true;
+        info.HasColorTable = tables.ContainsKey("COLR") || tables.ContainsKey("CBDT") || tables.ContainsKey("sbix") || tables.ContainsKey("SVG ");
+        info.HasMathTable = tables.ContainsKey("MATH");
+
+        if (tables.TryGetValue("OS/2", out var os2))
+        {
+            ReadOs2Table(fs, os2, info);
+        }
+
+        if (tables.TryGetValue("post", out var post))
+        {
+            ReadPostTable(fs, post, info);
+        }
+
+        var nameById = new Dictionary<ushort, string>();
+        if (tables.TryGetValue("name", out var name))
+        {
+            nameById = ReadNameTable(fs, name, info);
+            if (nameById.TryGetValue(4, out var fullName))
+            {
+                info.FullName = fullName;
+            }
+            if (nameById.TryGetValue(6, out var postScriptName))
+            {
+                info.PostScriptName = postScriptName;
+            }
+        }
+
+        if (tables.TryGetValue("maxp", out var maxp))
+        {
+            ReadMaxpTable(fs, maxp, info);
+        }
+
+        if (tables.TryGetValue("head", out var head))
+        {
+            ReadHeadTable(fs, head, info);
+        }
+
+        if ((readCodePoints || sortedSampleCodePoints is not null) && tables.TryGetValue("cmap", out var cmap))
+        {
+            info.CodePoints = ReadCmapTable(fs, cmap, sortedSampleCodePoints);
+        }
+
+        if (tables.TryGetValue("fvar", out var fvar))
+        {
+            ReadFvarTable(fs, fvar, nameById, info);
+        }
+
+        if (tables.TryGetValue("GSUB", out var gsub))
+        {
+            ReadLayoutFeatureList(fs, gsub, info.TypographyFeatures);
+        }
+
+        if (tables.TryGetValue("GPOS", out var gpos))
+        {
+            ReadLayoutFeatureList(fs, gpos, info.TypographyFeatures);
         }
 
         return info;
@@ -524,7 +608,7 @@ public static class OpenTypeMetadataReader
     /// per code point (important on slow filesystems such as WSL 9p mounts).
     /// Returns null when no supported subtable exists.
     /// </summary>
-    private static HashSet<int>? ReadCmapTable(FileStream fs, TableRecord record)
+    private static HashSet<int>? ReadCmapTable(FileStream fs, TableRecord record, int[]? sortedSampleCodePoints)
     {
         if (record.Length < 4u || record.Length > 64_000_000u)
         {
@@ -568,7 +652,7 @@ public static class OpenTypeMetadataReader
 
         if (format12Offset >= 0)
         {
-            var full = ParseCmapFormat12(data, format12Offset);
+            var full = ParseCmapFormat12(data, format12Offset, sortedSampleCodePoints);
             if (full is not null)
             {
                 return full;
@@ -576,12 +660,12 @@ public static class OpenTypeMetadataReader
         }
         if (format4Offset >= 0)
         {
-            return ParseCmapFormat4(data, format4Offset);
+            return ParseCmapFormat4(data, format4Offset, sortedSampleCodePoints);
         }
         return null;
     }
 
-    private static HashSet<int>? ParseCmapFormat12(byte[] data, int offset)
+    private static HashSet<int>? ParseCmapFormat12(byte[] data, int offset, int[]? sortedSamples)
     {
         if (offset + 16 > data.Length)
         {
@@ -610,22 +694,39 @@ public static class OpenTypeMetadataReader
             {
                 continue;
             }
-            for (var cp = (long)startChar; cp <= (long)endChar; cp++)
+
+            if (sortedSamples is not null)
             {
-                if (startGlyph + (cp - startChar) != 0)
+                var idx = LowerBound(sortedSamples, (int)startChar);
+                while (idx < sortedSamples.Length && sortedSamples[idx] <= (int)endChar)
                 {
-                    points.Add((int)cp);
+                    var cp = sortedSamples[idx];
+                    if ((long)startGlyph + (cp - (long)startChar) != 0)
+                    {
+                        points.Add(cp);
+                    }
+                    idx++;
                 }
-                if (points.Count > 1_000_000)
+            }
+            else
+            {
+                for (var cp = (long)startChar; cp <= (long)endChar; cp++)
                 {
-                    return points;
+                    if (startGlyph + (cp - startChar) != 0)
+                    {
+                        points.Add((int)cp);
+                    }
+                    if (points.Count > 1_000_000)
+                    {
+                        return points;
+                    }
                 }
             }
         }
         return points;
     }
 
-    private static HashSet<int>? ParseCmapFormat4(byte[] data, int offset)
+    private static HashSet<int>? ParseCmapFormat4(byte[] data, int offset, int[]? sortedSamples)
     {
         if (offset + 14 > data.Length)
         {
@@ -664,33 +765,102 @@ public static class OpenTypeMetadataReader
                 continue;
             }
 
-            for (int cp = start; cp <= end; cp++)
+            if (sortedSamples is not null)
             {
-                int glyph;
-                if (idRangeOffset == 0)
+                var idx = LowerBound(sortedSamples, start);
+                while (idx < sortedSamples.Length && sortedSamples[idx] <= end)
                 {
-                    glyph = (cp + idDelta) & 0xFFFF;
+                    var cp = sortedSamples[idx];
+                    if (TryResolveFormat4Glyph(data, subtableEnd, idRangeOffsetPos, s, start, idDelta, idRangeOffset, cp, out var glyph) && glyph != 0)
+                    {
+                        points.Add(cp);
+                    }
+                    idx++;
                 }
-                else
+            }
+            else
+            {
+                for (int cp = start; cp <= end; cp++)
                 {
-                    var glyphPos = idRangeOffsetPos + s * 2 + idRangeOffset + 2 * (cp - start);
-                    if (glyphPos + 2 > subtableEnd)
+                    if (!TryResolveFormat4Glyph(data, subtableEnd, idRangeOffsetPos, s, start, idDelta, idRangeOffset, cp, out var glyph))
                     {
                         break;
                     }
-                    glyph = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(glyphPos));
                     if (glyph != 0)
                     {
-                        glyph = (glyph + idDelta) & 0xFFFF;
+                        points.Add(cp);
                     }
-                }
-                if (glyph != 0)
-                {
-                    points.Add(cp);
                 }
             }
         }
         return points;
+    }
+
+    private static bool TryResolveFormat4Glyph(
+        byte[] data,
+        int subtableEnd,
+        int idRangeOffsetPos,
+        int segIndex,
+        int start,
+        short idDelta,
+        ushort idRangeOffset,
+        int cp,
+        out int glyph)
+    {
+        if (idRangeOffset == 0)
+        {
+            glyph = (cp + idDelta) & 0xFFFF;
+            return true;
+        }
+
+        var glyphPos = idRangeOffsetPos + segIndex * 2 + idRangeOffset + 2 * (cp - start);
+        if (glyphPos + 2 > subtableEnd)
+        {
+            glyph = 0;
+            return false;
+        }
+        glyph = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(glyphPos));
+        if (glyph != 0)
+        {
+            glyph = (glyph + idDelta) & 0xFFFF;
+        }
+        return true;
+    }
+
+    private static int[]? EnsureSorted(int[]? codePoints)
+    {
+        if (codePoints is null || codePoints.Length <= 1)
+        {
+            return codePoints;
+        }
+        for (var i = 1; i < codePoints.Length; i++)
+        {
+            if (codePoints[i] < codePoints[i - 1])
+            {
+                var copy = (int[])codePoints.Clone();
+                Array.Sort(copy);
+                return copy;
+            }
+        }
+        return codePoints;
+    }
+
+    private static int LowerBound(int[] sorted, int target)
+    {
+        int lo = 0, hi = sorted.Length;
+        while (lo < hi)
+        {
+            var mid = lo + ((hi - lo) >> 1);
+            if (sorted[mid] < target)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+        return lo;
     }
 
     private static int GetNameRecordPriority(ushort platformId, ushort encodingId, ushort languageId)

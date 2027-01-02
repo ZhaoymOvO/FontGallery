@@ -23,6 +23,7 @@
   <ItemGroup>
     <!-- Window icon (window/taskbar icon on Windows and _NET_WM_ICON on X11). -->
     <AvaloniaResource Include="..\res\icon\icon_256x256.png" Link="Assets\icon.png" />
+    <InternalsVisibleTo Include="FontGallery.Tests" />
   </ItemGroup>
 
 </Project>

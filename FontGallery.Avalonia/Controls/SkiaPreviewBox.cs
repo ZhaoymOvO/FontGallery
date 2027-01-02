@@ -6,7 +6,9 @@ using Avalonia.Input.TextInput;
 using Avalonia.Media;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
+using Avalonia.Styling;
 using Avalonia.Threading;
+using FontGallery.Services;
 using SkiaSharp;
 
 namespace FontGallery.Controls;
@@ -28,11 +30,13 @@ public sealed class SkiaPreviewBox : Control
     private int _anchor;
     private int _desiredCol;
     private bool _caretVisible = true;
-    private SKTypeface? _typeface;
+    private RefCountedTypeface? _typefaceRef;
     private List<VisualLine> _lines = new();
     private float _lineHeight = 24f;
     private float _scrollY;
     private bool _layoutDirty = true;
+    private double _lastLayoutWidth = double.NaN;
+    private double _lastLayoutHeight = double.NaN;
 
     public SkiaPreviewBox()
     {
@@ -44,6 +48,7 @@ public sealed class SkiaPreviewBox : Control
         });
         _imeClient = new PreviewImeClient(this);
         TextInputMethodClientRequested += (_, e) => e.Client = _imeClient;
+        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
     }
 
     public string FontPath { get; set; } = string.Empty;
@@ -64,11 +69,10 @@ public sealed class SkiaPreviewBox : Control
 
     public int CaretIndex => _caret;
 
-    /// <summary>Switches the rendered face; disposes the previously loaded typeface.</summary>
+    /// <summary>Switches the rendered face; releases the previously loaded typeface once in-flight draws finish.</summary>
     public void SetFont(string? path, int faceIndex)
     {
-        _typeface?.Dispose();
-        _typeface = null;
+        ReleaseTypefaceRef();
         FontPath = path ?? string.Empty;
         FaceIndex = faceIndex;
         _layoutDirty = true;
@@ -86,7 +90,27 @@ public sealed class SkiaPreviewBox : Control
         Changed();
     }
 
-    private SKTypeface? Typeface => _typeface ??= SKTypeface.FromFile(FontPath, FaceIndex);
+    internal int VisualLineCount => _lines.Count;
+    internal bool IsBlinkTimerRunning => _blink.IsEnabled;
+    internal void RefreshLayoutForTest() => EnsureLayout();
+
+    private RefCountedTypeface? EnsureTypefaceRef()
+    {
+        if (_typefaceRef is null && !string.IsNullOrEmpty(FontPath))
+        {
+            _typefaceRef = new RefCountedTypeface(SKTypeface.FromFile(FontPath, FaceIndex));
+        }
+        return _typefaceRef;
+    }
+
+    private void ReleaseTypefaceRef()
+    {
+        var previous = _typefaceRef;
+        _typefaceRef = null;
+        previous?.Release();
+    }
+
+    private SKTypeface? Typeface => EnsureTypefaceRef()?.Typeface;
 
     private int SelMin => Math.Min(_anchor, _caret);
     private int SelMax => Math.Max(_anchor, _caret);
@@ -96,21 +120,38 @@ public sealed class SkiaPreviewBox : Control
     public override void Render(DrawingContext context)
     {
         EnsureLayout();
+        var isDark = ActualThemeVariant == ThemeVariant.Dark;
+        var textColor = isDark ? new SKColor(0xF0, 0xF0, 0xF0) : SKColors.Black;
+        var selectionColor = isDark ? new SKColor(0x26, 0x4F, 0x78) : new SKColor(0xCC, 0xE8, 0xFF);
+        var lease = EnsureTypefaceRef()?.TryAcquireLease();
+
         context.Custom(new PreviewDrawOperation(
             new Rect(0, 0, Bounds.Width, Bounds.Height),
-            Typeface, FontSize, _lines.ToList(), _lineHeight, _scrollY,
-            _caret, SelMin, SelMax, _preedit, IsFocused, _caretVisible));
+            lease, FontSize, _lines.ToList(), _lineHeight, _scrollY,
+            _caret, SelMin, SelMax, _preedit, IsFocused, _caretVisible,
+            textColor, selectionColor));
+    }
+
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        _layoutDirty = true;
+        InvalidateVisual();
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        _blink.Start();
+        if (IsFocused)
+        {
+            _blink.Start();
+        }
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _blink.Stop();
+        ReleaseTypefaceRef();
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -118,12 +159,15 @@ public sealed class SkiaPreviewBox : Control
     {
         base.OnGotFocus(e);
         _caretVisible = true;
+        _blink.Start();
         InvalidateVisual();
     }
 
     protected override void OnLostFocus(FocusChangedEventArgs e)
     {
         base.OnLostFocus(e);
+        _blink.Stop();
+        _caretVisible = false;
         _preedit = string.Empty;
         InvalidateVisual();
     }
@@ -139,10 +183,14 @@ public sealed class SkiaPreviewBox : Control
         base.OnTextInput(e);
     }
 
+    private static KeyModifiers GetCommandModifier() =>
+        Application.Current?.PlatformSettings?.HotkeyConfiguration.CommandModifiers
+        ?? (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control);
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
-        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        var primary = e.KeyModifiers.HasFlag(GetCommandModifier());
         EnsureLayout();
 
         switch (e.Key)
@@ -166,11 +214,11 @@ public sealed class SkiaPreviewBox : Control
                 e.Handled = true;
                 break;
             case Key.Home:
-                MoveCaret(ctrl ? 0 : LineStartOf(_caret), shift);
+                MoveCaret(primary ? 0 : LineStartOf(_caret), shift);
                 e.Handled = true;
                 break;
             case Key.End:
-                MoveCaret(ctrl ? _text.Length : LineEndOf(_caret), shift);
+                MoveCaret(primary ? _text.Length : LineEndOf(_caret), shift);
                 e.Handled = true;
                 break;
             case Key.Enter:
@@ -200,24 +248,28 @@ public sealed class SkiaPreviewBox : Control
                 Changed();
                 e.Handled = true;
                 break;
-            case Key.A when ctrl:
+            case Key.A when primary:
                 _anchor = 0;
                 _caret = _text.Length;
                 Changed();
                 e.Handled = true;
                 break;
-            case Key.C when ctrl:
+            case Key.C when primary:
                 _ = CopyAsync();
                 e.Handled = true;
                 break;
-            case Key.X when ctrl:
-                _ = CopyAsync();
-                DeleteSelection();
-                _anchor = _caret;
-                Changed();
+            case Key.X when primary:
+                if (HasSelection)
+                {
+                    var cutText = SelectedText;
+                    DeleteSelection();
+                    _anchor = _caret;
+                    Changed();
+                    _ = SetClipboardTextAsync(cutText);
+                }
                 e.Handled = true;
                 break;
-            case Key.V when ctrl:
+            case Key.V when primary:
                 _ = PasteAsync();
                 e.Handled = true;
                 break;
@@ -289,11 +341,19 @@ public sealed class SkiaPreviewBox : Control
 
     private void EnsureLayout()
     {
-        if (!_layoutDirty && _lines.Count > 0)
+        var widthChanged = double.IsNaN(_lastLayoutWidth) || Math.Abs(_lastLayoutWidth - Bounds.Width) >= 0.5;
+        if (!_layoutDirty && !widthChanged && _lines.Count > 0)
         {
+            if (double.IsNaN(_lastLayoutHeight) || Math.Abs(_lastLayoutHeight - Bounds.Height) >= 0.5)
+            {
+                _lastLayoutHeight = Bounds.Height;
+                _scrollY = ClampScroll(_scrollY);
+            }
             return;
         }
         _layoutDirty = false;
+        _lastLayoutWidth = Bounds.Width;
+        _lastLayoutHeight = Bounds.Height;
         _lines = new List<VisualLine>();
 
         var width = (float)Bounds.Width - 2 * Pad;
@@ -302,7 +362,7 @@ public sealed class SkiaPreviewBox : Control
             width = 1;
         }
 
-        using var font = new SKFont(Typeface ?? SKTypeface.Default, FontSize);
+        using var font = new SKFont(Typeface ?? SkiaTypefaceCache.DefaultTypeface, FontSize);
         var metrics = font.Metrics;
         _lineHeight = (metrics.Descent - metrics.Ascent) * 1.15f;
 
@@ -437,7 +497,7 @@ public sealed class SkiaPreviewBox : Control
         var ty = y + _scrollY;
         var lineIdx = Math.Clamp((int)(ty / _lineHeight), 0, _lines.Count - 1);
         var line = _lines[lineIdx];
-        using var font = new SKFont(Typeface ?? SKTypeface.Default, FontSize);
+        using var font = new SKFont(Typeface ?? SkiaTypefaceCache.DefaultTypeface, FontSize);
         var tx = (float)x - Pad;
         int lo = 0, hi = line.Length;
         while (lo < hi)
@@ -501,7 +561,10 @@ public sealed class SkiaPreviewBox : Control
         _layoutDirty = true;
         _caretVisible = true;
         _blink.Stop();
-        _blink.Start();
+        if (IsFocused)
+        {
+            _blink.Start();
+        }
         EnsureLayout();
         EnsureCaretVisible();
         _imeClient.NotifyCursor();
@@ -534,7 +597,7 @@ public sealed class SkiaPreviewBox : Control
             return new Rect(Pad, 0, 1, _lineHeight);
         }
         var line = _lines[LineIndexOf(_caret)];
-        using var font = new SKFont(Typeface ?? SKTypeface.Default, FontSize);
+        using var font = new SKFont(Typeface ?? SkiaTypefaceCache.DefaultTypeface, FontSize);
         var x = Pad + font.MeasureText(line.Text.AsSpan(0, _caret - line.Start));
         return new Rect(x, line.Y - _scrollY, 1, _lineHeight);
     }
@@ -547,9 +610,17 @@ public sealed class SkiaPreviewBox : Control
 
     private async Task CopyAsync()
     {
-        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard && HasSelection)
+        if (HasSelection)
         {
-            await clipboard.SetTextAsync(SelectedText);
+            await SetClipboardTextAsync(SelectedText);
+        }
+    }
+
+    private async Task SetClipboardTextAsync(string text)
+    {
+        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+        {
+            await clipboard.SetTextAsync(text);
         }
     }
 
@@ -595,7 +666,7 @@ public sealed class SkiaPreviewBox : Control
     private sealed class PreviewDrawOperation : ICustomDrawOperation
     {
         private readonly Rect _bounds;
-        private readonly SKTypeface? _typeface;
+        private readonly SkiaTypefaceLease? _typefaceLease;
         private readonly float _fontSize;
         private readonly List<VisualLine> _lines;
         private readonly float _lineHeight;
@@ -606,14 +677,17 @@ public sealed class SkiaPreviewBox : Control
         private readonly string _preedit;
         private readonly bool _focused;
         private readonly bool _caretVisible;
+        private readonly SKColor _textColor;
+        private readonly SKColor _selectionColor;
 
         public PreviewDrawOperation(
-            Rect bounds, SKTypeface? typeface, float fontSize, List<VisualLine> lines,
+            Rect bounds, SkiaTypefaceLease? typefaceLease, float fontSize, List<VisualLine> lines,
             float lineHeight, float scrollY, int caret, int selMin, int selMax,
-            string preedit, bool focused, bool caretVisible)
+            string preedit, bool focused, bool caretVisible,
+            SKColor textColor, SKColor selectionColor)
         {
             _bounds = bounds;
-            _typeface = typeface;
+            _typefaceLease = typefaceLease;
             _fontSize = fontSize;
             _lines = lines;
             _lineHeight = lineHeight;
@@ -624,6 +698,8 @@ public sealed class SkiaPreviewBox : Control
             _preedit = preedit;
             _focused = focused;
             _caretVisible = caretVisible;
+            _textColor = textColor;
+            _selectionColor = selectionColor;
         }
 
         public Rect Bounds => _bounds;
@@ -633,7 +709,8 @@ public sealed class SkiaPreviewBox : Control
         public void Render(ImmediateDrawingContext context)
         {
             var leaseFeature = context.TryGetFeature<ISkiaSharpApiLeaseFeature>();
-            if (leaseFeature is null || _typeface is null)
+            var typeface = _typefaceLease?.Typeface;
+            if (leaseFeature is null || typeface is null)
             {
                 return;
             }
@@ -644,10 +721,10 @@ public sealed class SkiaPreviewBox : Control
             canvas.ClipRect(new SKRect(0, 0, (float)_bounds.Width, (float)_bounds.Height));
             canvas.Translate(0, -_scrollY);
 
-            using var font = new SKFont(_typeface, _fontSize);
+            using var font = new SKFont(typeface, _fontSize);
             var metrics = font.Metrics;
-            using var textPaint = new SKPaint { Color = SKColors.Black, IsAntialias = true };
-            using var selPaint = new SKPaint { Color = new SKColor(0xCC, 0xE8, 0xFF) };
+            using var textPaint = new SKPaint { Color = _textColor, IsAntialias = true };
+            using var selPaint = new SKPaint { Color = _selectionColor };
 
             foreach (var line in _lines)
             {
@@ -690,14 +767,14 @@ public sealed class SkiaPreviewBox : Control
                 {
                     canvas.DrawText(_preedit, x, baseline, font, textPaint);
                     var preeditWidth = font.MeasureText(_preedit);
-                    using var underline = new SKPaint { Color = SKColors.Black, StrokeWidth = 1f, IsStroke = true };
+                    using var underline = new SKPaint { Color = _textColor, StrokeWidth = 1f, IsStroke = true };
                     canvas.DrawLine(x, baseline + 3f, x + preeditWidth, baseline + 3f, underline);
                     x += preeditWidth;
                 }
 
                 if (_focused && _caretVisible)
                 {
-                    using var caretPaint = new SKPaint { Color = SKColors.Black, StrokeWidth = 1.5f, IsStroke = true };
+                    using var caretPaint = new SKPaint { Color = _textColor, StrokeWidth = 1.5f, IsStroke = true };
                     canvas.DrawLine(x, caretLine.Y + 2f, x, caretLine.Y + _lineHeight - 2f, caretPaint);
                 }
             }
@@ -719,12 +796,13 @@ public sealed class SkiaPreviewBox : Control
 
         public void Dispose()
         {
+            _typefaceLease?.Dispose();
         }
 
         public bool Equals(ICustomDrawOperation? other) =>
             other is PreviewDrawOperation op &&
             op._bounds == _bounds &&
-            ReferenceEquals(op._typeface, _typeface) &&
+            ReferenceEquals(op._typefaceLease?.Typeface, _typefaceLease?.Typeface) &&
             op._fontSize == _fontSize &&
             op._scrollY == _scrollY &&
             op._caret == _caret &&
@@ -733,6 +811,8 @@ public sealed class SkiaPreviewBox : Control
             op._preedit == _preedit &&
             op._focused == _focused &&
             op._caretVisible == _caretVisible &&
+            op._textColor == _textColor &&
+            op._selectionColor == _selectionColor &&
             op._lineHeight == _lineHeight &&
             op._lines.Count == _lines.Count &&
             LinesEqual(op._lines, _lines);
@@ -741,7 +821,10 @@ public sealed class SkiaPreviewBox : Control
         {
             for (var i = 0; i < a.Count; i++)
             {
-                if (a[i].Start != b[i].Start || a[i].Length != b[i].Length || a[i].Y != b[i].Y)
+                if (a[i].Start != b[i].Start ||
+                    a[i].Length != b[i].Length ||
+                    a[i].Y != b[i].Y ||
+                    !string.Equals(a[i].Text, b[i].Text, StringComparison.Ordinal))
                 {
                     return false;
                 }
@@ -751,6 +834,20 @@ public sealed class SkiaPreviewBox : Control
 
         public override bool Equals(object? obj) => Equals(obj as ICustomDrawOperation);
 
-        public override int GetHashCode() => HashCode.Combine(_bounds, _caret, _selMin, _selMax, _scrollY, _preedit, _focused, _lines.Count);
+        public override int GetHashCode()
+        {
+            var hc = new HashCode();
+            hc.Add(_bounds);
+            hc.Add(_caret);
+            hc.Add(_selMin);
+            hc.Add(_selMax);
+            hc.Add(_scrollY);
+            hc.Add(_preedit);
+            hc.Add(_focused);
+            hc.Add(_textColor);
+            hc.Add(_selectionColor);
+            hc.Add(_lines.Count);
+            return hc.ToHashCode();
+        }
     }
 }

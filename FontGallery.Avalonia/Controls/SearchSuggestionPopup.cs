@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Styling;
 using FontGallery.Models;
@@ -27,8 +28,8 @@ public sealed class SearchSuggestionPopup : Border
 
     public SearchSuggestionPopup()
     {
-        Background = Brushes.White;
-        BorderBrush = new SolidColorBrush(Color.FromRgb(0xC5, 0xC5, 0xC5));
+        this[!BackgroundProperty] = new DynamicResourceExtension("FgCardBackgroundBrush");
+        this[!BorderBrushProperty] = new DynamicResourceExtension("FgPopupBorderBrush");
         BorderThickness = new Thickness(1);
         BoxShadow = new BoxShadows(new BoxShadow { Blur = 8, OffsetY = 2, Color = Color.FromArgb(0x30, 0, 0, 0) });
         IsVisible = false;
@@ -37,9 +38,9 @@ public sealed class SearchSuggestionPopup : Border
         _listBox = new ListBox
         {
             Focusable = false,
-            Background = Brushes.White,
             Padding = new Thickness(0),
             ItemTemplate = new FuncDataTemplate<SearchSuggestion>((item, _) => BuildRow(item)),
+            [!ListBox.BackgroundProperty] = new DynamicResourceExtension("FgCardBackgroundBrush"),
         };
         _listBox.Styles.Add(new Style(x => x.OfType<ListBoxItem>())
         {
@@ -48,15 +49,15 @@ public sealed class SearchSuggestionPopup : Border
                 new Setter(ListBoxItem.PaddingProperty, new Thickness(0)),
                 new Setter(ListBoxItem.MinHeightProperty, 0d),
                 new Setter(ListBoxItem.FocusableProperty, false),
-                new Setter(ListBoxItem.BackgroundProperty, Brushes.White),
-                new Setter(ListBoxItem.ForegroundProperty, new SolidColorBrush(Color.FromRgb(0x1F, 0x1F, 0x1F))),
+                new Setter(ListBoxItem.BackgroundProperty, new DynamicResourceExtension("FgCardBackgroundBrush")),
+                new Setter(ListBoxItem.ForegroundProperty, new DynamicResourceExtension("FgPrimaryForegroundBrush")),
             },
         });
         _listBox.Styles.Add(new Style(x => x.OfType<ListBoxItem>().Class(":selected"))
         {
             Setters =
             {
-                new Setter(ListBoxItem.BackgroundProperty, new SolidColorBrush(Color.FromRgb(0xCC, 0xE8, 0xFF))),
+                new Setter(ListBoxItem.BackgroundProperty, new DynamicResourceExtension("FgSelectionBackgroundBrush")),
             },
         });
         _listBox.PointerReleased += (_, e) =>
@@ -185,10 +186,10 @@ public sealed class SearchSuggestionPopup : Border
         var hint = new TextBlock
         {
             Text = item.Hint,
-            Foreground = new SolidColorBrush(Color.FromRgb(0x60, 0x60, 0x60)),
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Right,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("FgMutedForegroundBrush"),
         };
         Grid.SetColumn(hint, 1);
 

@@ -138,7 +138,7 @@ resolve_appimagetool() {
         fi
         mkdir -p "$cache_dir"
         echo "  downloading appimagetool to $tool ..." >&2
-        if ! curl -sL -o "$tool" "$APPIMAGE_TOOL_URL"; then
+        if ! curl -fsSL -o "$tool" "$APPIMAGE_TOOL_URL"; then
             rm -f "$tool"
             return 1
         fi

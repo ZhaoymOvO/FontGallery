@@ -1,21 +1,19 @@
 using System.Collections.ObjectModel;
-using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
-using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
-using Avalonia.Threading;
 using FontGallery.Models;
 
 namespace FontGallery.Controls;
 
 /// <summary>
 /// Attributes viewer: titled groups and name/value rows with long-value collapse/expand,
-/// row selection, Ctrl+C copy (value only) and a context menu (copy value / copy row).
+/// row selection, primary-modifier+C copy (value only) and a context menu (copy value / copy row).
 /// Layout is AXAML-less code-built so the implicit data templates can be the single
 /// source of row/group visuals.
 /// </summary>
@@ -24,13 +22,6 @@ public sealed class FontAttributesView : UserControl
     private const string CopyValueText = "Copy Value";
     private const string CopyRowText = "Copy Row";
 
-    private static readonly IBrush GroupTitleBrush = new SolidColorBrush(Color.FromRgb(0, 51, 153));
-    private static readonly IBrush RowDividerBrush = new SolidColorBrush(Color.FromRgb(0xF0, 0xF0, 0xF0));
-    private static readonly IBrush SelectedBackBrush = new SolidColorBrush(Color.FromRgb(0xCC, 0xE8, 0xFF));
-    private static readonly IBrush SelectedBorderBrush = new SolidColorBrush(Color.FromRgb(0x99, 0xD1, 0xFF));
-    private static readonly IBrush LinkBrush = new SolidColorBrush(Color.FromRgb(0x1A, 0x56, 0xDB));
-    private static readonly IBrush NormalForeground = new SolidColorBrush(Color.FromRgb(0x1F, 0x1F, 0x1F));
-    private static readonly IBrush MutedForeground = new SolidColorBrush(Color.FromRgb(0x60, 0x60, 0x60));
     private static readonly IBrush Transparent = Brushes.Transparent;
 
     private readonly ScrollViewer _scroller;
@@ -106,9 +97,9 @@ public sealed class FontAttributesView : UserControl
         var text = new TextBlock
         {
             Text = title,
-            Foreground = GroupTitleBrush,
             FontWeight = FontWeight.SemiBold,
             Margin = new Thickness(10, 8, 10, 4),
+            [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("FgGroupTitleBrush"),
         };
         return text;
     }
@@ -118,36 +109,37 @@ public sealed class FontAttributesView : UserControl
         var nameBlock = new TextBlock
         {
             Text = row.Name,
-            Foreground = MutedForeground,
             Width = 150,
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Top,
+            [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("FgMutedForegroundBrush"),
         };
 
         var valueBlock = new TextBlock
         {
-            Foreground = NormalForeground,
+            Text = row.DisplayValue,
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Top,
+            [!TextBlock.ForegroundProperty] = new DynamicResourceExtension("FgPrimaryForegroundBrush"),
         };
-        valueBlock.Bind(TextBlock.TextProperty, new ReflectionBinding(nameof(AttributeRow.DisplayValue)) { Source = row });
 
         var valuePanel = new StackPanel { Orientation = Orientation.Vertical, Spacing = 2 };
         valuePanel.Children.Add(valueBlock);
 
+        Button? toggle = null;
         if (row.IsCollapsible)
         {
-            var toggle = new Button
+            toggle = new Button
             {
+                Content = row.ToggleText,
                 Padding = new Thickness(0),
                 Background = Transparent,
                 BorderThickness = new Thickness(0),
-                Foreground = LinkBrush,
                 FontSize = 11,
                 Cursor = new Cursor(StandardCursorType.Hand),
                 HorizontalAlignment = HorizontalAlignment.Left,
+                [!Button.ForegroundProperty] = new DynamicResourceExtension("FgAccentForegroundBrush"),
             };
-            toggle.Bind(Button.ContentProperty, new ReflectionBinding(nameof(AttributeRow.ToggleText)) { Source = row });
             toggle.Click += (_, e) =>
             {
                 row.ToggleExpanded();
@@ -170,9 +162,29 @@ public sealed class FontAttributesView : UserControl
             Child = grid,
             Padding = new Thickness(10, 4, 10, 4),
             Background = Transparent,
-            BorderBrush = RowDividerBrush,
             BorderThickness = new Thickness(0, 0, 0, 1),
+            [!Border.BorderBrushProperty] = new DynamicResourceExtension("FgRowDividerBrush"),
         };
+
+        void ApplySelectionBrushes()
+        {
+            if (row.IsSelected)
+            {
+                border[!Border.BackgroundProperty] = new DynamicResourceExtension("FgSelectionBackgroundBrush");
+                border[!Border.BorderBrushProperty] = new DynamicResourceExtension("FgSelectionBorderBrush");
+            }
+            else
+            {
+                border.ClearValue(Border.BackgroundProperty);
+                border.Background = Transparent;
+                border[!Border.BorderBrushProperty] = new DynamicResourceExtension("FgRowDividerBrush");
+            }
+        }
+
+        if (row.IsSelected)
+        {
+            ApplySelectionBrushes();
+        }
 
         border.PointerPressed += (_, e) =>
         {
@@ -180,13 +192,20 @@ public sealed class FontAttributesView : UserControl
             e.Handled = true;
         };
 
-        // Highlight selected row when this row's IsSelected (or any row's) changes.
+        // Update text, toggle label, and selection visuals directly without ReflectionBinding.
         row.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(AttributeRow.IsSelected))
+            if (e.PropertyName == nameof(AttributeRow.DisplayValue))
             {
-                border.Background = row.IsSelected ? SelectedBackBrush : Transparent;
-                border.BorderBrush = row.IsSelected ? SelectedBorderBrush : RowDividerBrush;
+                valueBlock.Text = row.DisplayValue;
+            }
+            else if (e.PropertyName == nameof(AttributeRow.ToggleText) && toggle is not null)
+            {
+                toggle.Content = row.ToggleText;
+            }
+            else if (e.PropertyName == nameof(AttributeRow.IsSelected))
+            {
+                ApplySelectionBrushes();
             }
         };
 
@@ -208,9 +227,13 @@ public sealed class FontAttributesView : UserControl
         Focus();
     }
 
+    private static KeyModifiers GetCommandModifier() =>
+        Application.Current?.PlatformSettings?.HotkeyConfiguration.CommandModifiers
+        ?? (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control);
+
     private void OnKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.C)
+        if (e.KeyModifiers.HasFlag(GetCommandModifier()) && e.Key == Key.C)
         {
             _ = CopySelectedAsync(includeName: false);
             e.Handled = true;

@@ -29,15 +29,6 @@ public partial class MainWindow : Window
 
         PreviewBox.Text = "The quick brown fox jumps over the lazy dog.";
 
-        if (Environment.GetCommandLineArgs().Contains("--preview-demo"))
-        {
-            PreviewBox.Text =
-                "The quick brown fox jumps over the lazy dog.\n" +
-                "繁體中文預覽：體國學書說對這為發會開關點網語繁，測試多行 wrap 與選取。\n" +
-                "A very long line that must wrap across several visual lines because the preview area is not wide enough to hold it in one single line.";
-            PreviewBox.SimulateSelect(46, 80);
-        }
-
         _debounce = new DispatcherTimer(TimeSpan.FromMilliseconds(150), DispatcherPriority.Normal, (sender, _) =>
         {
             if (sender is DispatcherTimer timer)
@@ -142,44 +133,6 @@ public partial class MainWindow : Window
                 HelpButton.IsEnabled = true;
             }
         }
-
-        // Capture hook runs after the overlay is hidden so the captured scene is final.
-        MainCapture.IsArmed = true;
-        MainCapture.Rearm();
-
-        if (Environment.GetCommandLineArgs().Contains("--demo-3d"))
-        {
-            SearchBox.Text = "la";
-            SearchBox.Focus();
-            RefreshSuggestions(forceShowEmpty: false);
-            DispatcherTimer.RunOnce(() =>
-            {
-                MainCapture.Rearm();
-            }, TimeSpan.FromMilliseconds(400));
-        }
-        if (Environment.GetCommandLineArgs().Contains("--demo-type"))
-        {
-            // Simulates real typing: focus first, then change text (fires TextChanged auto-refresh)
-            // through several successive values to exercise popup list replacement.
-            SearchBox.Focus();
-            var steps = new[] { "l", "la", "lan", "lang", "lang:", "lang:t", "lang:tc,", "lang:tc,j", "" };
-            var step = 0;
-            var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(120), DispatcherPriority.Normal, (s, _) =>
-            {
-                if (step >= steps.Length)
-                {
-                    ((DispatcherTimer)s!).Stop();
-                    return;
-                }
-                SearchBox.Text = steps[step++];
-                SearchBox.CaretIndex = SearchBox.Text!.Length;
-            });
-            timer.Start();
-        }
-        if (Environment.GetCommandLineArgs().Contains("--demo-help"))
-        {
-            OpenHelpWindow();
-        }
     }
 
     private void ApplyFilter()
@@ -195,15 +148,7 @@ public partial class MainWindow : Window
         try
         {
             FontList.ItemsSource = filtered;
-            // Optional verification hook: --select=N starts with row N selected.
-            var selectArg = Environment.GetCommandLineArgs()
-                .FirstOrDefault(a => a.StartsWith("--select=", StringComparison.Ordinal));
-            var desired = 0;
-            if (selectArg is not null && int.TryParse(selectArg["--select=".Length..], out var selectIndex) && _allFonts.Count > 0)
-            {
-                desired = Math.Clamp(selectIndex, 0, Math.Max(0, filtered.Count - 1));
-            }
-            FontList.SelectedIndex = filtered.Count > 0 ? desired : -1;
+            FontList.SelectedIndex = filtered.Count > 0 ? 0 : -1;
         }
         finally
         {
@@ -225,7 +170,7 @@ public partial class MainWindow : Window
         AttributesView.SetSections(BuildSections(entry));
     }
 
-    private static List<AttributeSection> BuildSections(FontEntry entry)
+    internal static List<AttributeSection> BuildSections(FontEntry entry)
     {
         var sections = new List<AttributeSection>();
 
@@ -269,6 +214,7 @@ public partial class MainWindow : Window
         AddIfNotEmpty(legal, "Manufacturer", entry.Metadata.Manufacturer);
         AddIfNotEmpty(legal, "Copyright", entry.Metadata.Copyright);
         AddIfNotEmpty(legal, "License", entry.Metadata.LicenseDescription);
+        AddIfNotEmpty(legal, "License URL", entry.Metadata.LicenseUrl);
         sections.Add(legal);
 
         return sections;
